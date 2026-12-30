@@ -32,7 +32,12 @@ double runManualPartition(const std::vector<int>& flat, Sums& sums,
 {
     double bestMs = 0.0;
 
-    auto t0 = std::chrono::steady_clock::now();
+    // Прогрев пула потоков OpenMP: первый вход в параллельную секцию
+    // создаёт нити, и без прогрева этот (однократный) расход попал бы в замер.
+    #pragma omp parallel num_threads(nthreads)
+    { }
+
+    auto t0 = std::chrono::steady_clock::now();    // ЗАМЕР НАЧИНАЕТСЯ ЗДЕСЬ
 
     #pragma omp parallel num_threads(nthreads)
     {
@@ -63,19 +68,29 @@ double runManualPartition(const std::vector<int>& flat, Sums& sums,
 // ---------------------------------------------------------------
 // 2) #pragma omp parallel + #pragma omp for
 // ---------------------------------------------------------------
+// Возвращает время выполнения цикла в миллисекундах (замер — только
+// вокруг параллельного цикла, без заполнения данных и вывода).
 double runOmpFor(const std::vector<int>& flat, Sums& sums,
                  int nthreads, long long& totalOut)
 {
+    totalOut = 0;
+
+    // Прогрев пула потоков (см. комментарий в runManualPartition).
+    #pragma omp parallel num_threads(nthreads)
+    { }
+
+    auto t0 = std::chrono::steady_clock::now();   // ЗАМЕР НАЧИНАЕТСЯ ЗДЕСЬ
+
     #pragma omp parallel for schedule(static) num_threads(nthreads) reduction(+:totalOut)
     for (int i = 0; i < NUM_VECTORS; ++i) {
         const int* p = flat.data() + static_cast<size_t>(i) * VEC_SIZE;
         long long s  = std::accumulate(p, p + VEC_SIZE, 0LL);
-        sums[i] = s;
-        totalOut += s;   // учтено reduction
+        sums[i] = s;          // запись в свой слот -> гонок нет
+        totalOut += s;        // учтено reduction
     }
 
-    // Время замеряется аналогично: оборачиваем вызов снаружи (см. main)
-    return 0.0; // не используется, замер в main
+    auto t1 = std::chrono::steady_clock::now();   // ЗАМЕР ОКОНЧЕН ЗДЕСЬ
+    return std::chrono::duration<double, std::milli>(t1 - t0).count();
 }
 
 int main()
@@ -104,10 +119,7 @@ int main()
         // --- способ 2: parallel + for ---
         std::fill(sums.begin(), sums.end(), 0);
         long long total2 = 0;
-        auto t0 = std::chrono::steady_clock::now();
-        runOmpFor(flat, sums, nt, total2);
-        auto t1 = std::chrono::steady_clock::now();
-        double ms2 = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        double ms2 = runOmpFor(flat, sums, nt, total2);
         tFor[nt] = ms2;
 
         std::ostringstream out;

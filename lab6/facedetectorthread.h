@@ -14,6 +14,12 @@ struct RectInfo {
 Q_DECLARE_METATYPE(RectInfo)
 Q_DECLARE_METATYPE(QList<RectInfo>)
 
+// Собственно детекция лиц (dlib::frontal_face_detector). Вынесена в свободную
+// функцию, чтобы её можно было вызвать и из QThread::run(), и из
+// QtConcurrent::run(). Принимает изображение по const-ссылке, внутри работает
+// только со своей копией данных — общего буфера с GUI нет.
+QList<RectInfo> detectFaces(const QImage& img);
+
 // ---------------------------------------------------------------------
 //  Фоновый поток детекции лиц dlib::frontal_face_detector.
 //  В конструктор передаётся КОПИЯ QImage — фоновый поток работает только

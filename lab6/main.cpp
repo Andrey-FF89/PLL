@@ -118,29 +118,36 @@ private slots:
 
         // Передаём фоновому потоку КОПИЮ изображения (original_ копируется
         // по значению) — общий буфер отсутствует.
-        thread_ = new FaceDetectorThread(original_, this);
+        //
+        // Переключатель реализации: по умолчанию собственный QThread;
+        // при LAB6_QTCONCURRENT=1 используется QtConcurrent::run + QFutureWatcher.
+        const bool useConcurrent =
+            qEnvironmentVariableIntValue("LAB6_QTCONCURRENT") > 0;
 
-        // Сигнал из фонового потока -> слот GUI-потока (QueuedConnection
-        // выбирается автоматически, т.к. объекты живут в разных потоках).
-        connect(thread_, &FaceDetectorThread::facesFound,
-                this, &FaceWindow::onFacesFound);
-        connect(thread_, &FaceDetectorThread::finished,
-                thread_, &QObject::deleteLater);
-        thread_->start();
+        if (!useConcurrent) {
+            // ---------- способ 1: собственный класс-поток (QThread) ----------
+            thread_ = new FaceDetectorThread(original_, this);
 
-        /*
-        // --- Альтернатива: QtConcurrent + QFutureWatcher ---
-        // Тяжёлая операция уходит в пул потоков QThreadPool, а QFutureWatcher
-        // ловит finished() в GUI-потоке. Роль watcher — мост между рабочим
-        // потоком пула и GUI: только он может безопасно трогать виджеты.
-        auto* watcher = new QFutureWatcher<QList<RectInfo>>(this);
-        connect(watcher, &QFutureWatcher<QList<RectInfo>>::finished, this, [this, watcher]{
-            onFacesFound(watcher->result());
-            progress_->setVisible(false);
-            detectBtn_->setEnabled(true);
-        });
-        watcher->setFuture(QtConcurrent::run(detectFaces, original_));
-        */
+            // Сигнал из фонового потока -> слот GUI-потока (QueuedConnection
+            // выбирается автоматически, т.к. объекты живут в разных потоках).
+            connect(thread_, &FaceDetectorThread::facesFound,
+                    this, &FaceWindow::onFacesFound);
+            connect(thread_, &FaceDetectorThread::finished,
+                    thread_, &QObject::deleteLater);
+            thread_->start();
+        } else {
+            // ---------- способ 2: QtConcurrent + QFutureWatcher ----------
+            // Тяжёлая операция уходит в пул потоков QThreadPool, а QFutureWatcher
+            // ловит finished() в GUI-потоке. Роль watcher — мост между рабочим
+            // потоком пула и GUI: только он может безопасно трогать виджеты.
+            auto* watcher = new QFutureWatcher<QList<RectInfo>>(this);
+            connect(watcher, &QFutureWatcher<QList<RectInfo>>::finished, this,
+                    [this, watcher] {
+                        onFacesFound(watcher->result());
+                        watcher->deleteLater();
+                    });
+            watcher->setFuture(QtConcurrent::run(detectFaces, original_));
+        }
     }
 
     void onFacesFound(const QList<RectInfo>& faces)
